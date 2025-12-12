@@ -348,10 +348,10 @@ const engineOptions: {
   },
   playwright: {
     features: {
-      actions: false,
+      actions: true,
       waitFor: true,
-      screenshot: false,
-      "screenshot@fullScreen": false,
+      screenshot: true, // through actions
+      "screenshot@fullScreen": true, // through actions
       pdf: false,
       document: false,
       atsv: false,

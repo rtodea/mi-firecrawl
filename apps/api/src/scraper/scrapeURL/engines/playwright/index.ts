@@ -18,6 +18,7 @@ export async function scrapeURLWithPlaywright(
       timeout: meta.abort.scrapeTimeout(),
       headers: meta.options.headers,
       skip_tls_verification: meta.options.skipTlsVerification,
+      actions: meta.options.actions,
     },
     method: "POST",
     logger: meta.logger.child("scrapeURLWithPlaywright/robustFetch"),
@@ -26,6 +27,24 @@ export async function scrapeURLWithPlaywright(
       pageStatusCode: z.number(),
       pageError: z.string().optional(),
       contentType: z.string().optional(),
+      actions: z
+        .object({
+          screenshots: z.string().array(),
+          scrapes: z
+            .object({
+              url: z.string(),
+              html: z.string(),
+            })
+            .array(),
+          javascriptReturns: z
+            .object({
+              type: z.string(),
+              value: z.unknown(),
+            })
+            .array(),
+          pdfs: z.string().array(),
+        })
+        .optional(),
     }),
     mock: meta.mock,
     abort: meta.abort.asSignal(),
@@ -41,6 +60,7 @@ export async function scrapeURLWithPlaywright(
     statusCode: response.pageStatusCode,
     error: response.pageError,
     contentType: response.contentType,
+    actions: response.actions,
 
     proxyUsed: "basic",
   };

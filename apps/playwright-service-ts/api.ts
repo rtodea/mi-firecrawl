@@ -74,6 +74,71 @@ const AD_SERVING_DOMAINS = [
   'amazon-adsystem.com'
 ];
 
+// Action type definitions
+type WaitAction = {
+  type: 'wait';
+  milliseconds?: number;
+  selector?: string;
+};
+
+type ClickAction = {
+  type: 'click';
+  selector: string;
+  all?: boolean;
+};
+
+type ScreenshotAction = {
+  type: 'screenshot';
+  fullPage?: boolean;
+  quality?: number;
+};
+
+type WriteAction = {
+  type: 'write';
+  text: string;
+};
+
+type PressAction = {
+  type: 'press';
+  key: string;
+};
+
+type ScrollAction = {
+  type: 'scroll';
+  direction?: 'up' | 'down';
+  selector?: string;
+};
+
+type ScrapeAction = {
+  type: 'scrape';
+};
+
+type ExecuteJavascriptAction = {
+  type: 'executeJavascript';
+  script: string;
+};
+
+type PdfAction = {
+  type: 'pdf';
+  landscape?: boolean;
+  scale?: number;
+  format?: 'A0' | 'A1' | 'A2' | 'A3' | 'A4' | 'A5' | 'A6' | 'Letter' | 'Legal' | 'Tabloid' | 'Ledger';
+};
+
+type Action = WaitAction | ClickAction | ScreenshotAction | WriteAction | PressAction | ScrollAction | ScrapeAction | ExecuteJavascriptAction | PdfAction;
+
+interface ScrapeActionContent {
+  url: string;
+  html: string;
+}
+
+interface ActionResults {
+  screenshots: string[];
+  scrapes: ScrapeActionContent[];
+  javascriptReturns: { type: string; value: unknown }[];
+  pdfs: string[];
+}
+
 interface UrlModel {
   url: string;
   wait_after_load?: number;
@@ -81,6 +146,7 @@ interface UrlModel {
   headers?: { [key: string]: string };
   check_selector?: string;
   skip_tls_verification?: boolean;
+  actions?: Action[];
 }
 
 let browser: Browser;
@@ -194,6 +260,125 @@ const scrapePage = async (page: Page, url: string, waitUntil: 'load' | 'networki
   };
 };
 
+const executeActions = async (page: Page, actions: Action[]): Promise<ActionResults> => {
+  const results: ActionResults = {
+    screenshots: [],
+    scrapes: [],
+    javascriptReturns: [],
+    pdfs: [],
+  };
+
+  console.log(`Executing ${actions.length} actions...`);
+
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    console.log(`Action ${i + 1}/${actions.length}: ${action.type}`);
+
+    try {
+      switch (action.type) {
+        case 'wait':
+          if (action.milliseconds) {
+            console.log(`  Waiting ${action.milliseconds}ms`);
+            await page.waitForTimeout(action.milliseconds);
+          } else if (action.selector) {
+            console.log(`  Waiting for selector: ${action.selector}`);
+            await page.waitForSelector(action.selector, { timeout: 30000 });
+          }
+          break;
+
+        case 'click':
+          console.log(`  Clicking: ${action.selector}${action.all ? ' (all elements)' : ''}`);
+          if (action.all) {
+            const elements = await page.$$(action.selector);
+            for (const element of elements) {
+              await element.click();
+            }
+          } else {
+            await page.click(action.selector);
+          }
+          break;
+
+        case 'screenshot':
+          console.log(`  Taking screenshot (fullPage: ${action.fullPage ?? false})`);
+          const screenshot = await page.screenshot({
+            fullPage: action.fullPage ?? false,
+            type: 'png',
+            ...(action.quality && { quality: action.quality }),
+          });
+          results.screenshots.push(screenshot.toString('base64'));
+          break;
+
+        case 'write':
+          console.log(`  Writing text: ${action.text.substring(0, 50)}...`);
+          // Find the focused element or last clicked input
+          await page.keyboard.type(action.text);
+          break;
+
+        case 'press':
+          console.log(`  Pressing key: ${action.key}`);
+          await page.keyboard.press(action.key);
+          break;
+
+        case 'scroll':
+          if (action.selector) {
+            console.log(`  Scrolling to selector: ${action.selector}`);
+            await page.locator(action.selector).scrollIntoViewIfNeeded();
+          } else {
+            const direction = action.direction ?? 'down';
+            console.log(`  Scrolling ${direction}`);
+            await page.evaluate((dir) => {
+              if (dir === 'down') {
+                window.scrollBy(0, window.innerHeight);
+              } else {
+                window.scrollBy(0, -window.innerHeight);
+              }
+            }, direction);
+          }
+          break;
+
+        case 'scrape':
+          console.log(`  Scraping current page content`);
+          const html = await page.content();
+          const currentUrl = page.url();
+          results.scrapes.push({ url: currentUrl, html });
+          break;
+
+        case 'executeJavascript':
+          console.log(`  Executing JavaScript: ${action.script.substring(0, 50)}...`);
+          const jsResult = await page.evaluate((script) => {
+            // eslint-disable-next-line no-eval
+            return eval(script);
+          }, action.script);
+          results.javascriptReturns.push({
+            type: typeof jsResult,
+            value: jsResult,
+          });
+          break;
+
+        case 'pdf':
+          console.log(`  Generating PDF (format: ${action.format ?? 'Letter'})`);
+          const pdf = await page.pdf({
+            format: (action.format ?? 'Letter') as any,
+            landscape: action.landscape ?? false,
+            scale: action.scale ?? 1,
+            printBackground: true,
+          });
+          results.pdfs.push(pdf.toString('base64'));
+          break;
+
+        default:
+          console.warn(`  Unknown action type: ${(action as any).type}`);
+      }
+    } catch (error) {
+      console.error(`  Error executing action ${action.type}:`, error);
+      throw new Error(`Action ${action.type} failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
+  console.log(`Actions completed. Results: ${results.screenshots.length} screenshots, ${results.scrapes.length} scrapes, ${results.javascriptReturns.length} JS returns, ${results.pdfs.length} PDFs`);
+  return results;
+};
+
 app.get('/health', async (req: Request, res: Response) => {
   try {
     if (!browser) {
@@ -220,7 +405,7 @@ app.get('/health', async (req: Request, res: Response) => {
 });
 
 app.post('/scrape', async (req: Request, res: Response) => {
-  const { url, wait_after_load = 0, timeout = 15000, headers, check_selector, skip_tls_verification = false }: UrlModel = req.body;
+  const { url, wait_after_load = 0, timeout = 15000, headers, check_selector, skip_tls_verification = false, actions }: UrlModel = req.body;
 
   console.log(`================= Scrape Request =================`);
   console.log(`URL: ${url}`);
@@ -229,6 +414,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
   console.log(`Headers: ${headers ? JSON.stringify(headers) : 'None'}`);
   console.log(`Check Selector: ${check_selector ? check_selector : 'None'}`);
   console.log(`Skip TLS Verification: ${skip_tls_verification}`);
+  console.log(`Actions: ${actions ? actions.length : 0}`);
   console.log(`==================================================`);
 
   if (!url) {
@@ -269,11 +455,27 @@ app.post('/scrape', async (req: Request, res: Response) => {
       console.log(`🚨 Scrape failed with status code: ${result.status} ${pageError}`);
     }
 
+    // Execute actions if provided
+    let actionResults: ActionResults | undefined;
+    if (actions && actions.length > 0) {
+      try {
+        actionResults = await executeActions(page, actions);
+        console.log(`✅ Actions executed successfully!`);
+      } catch (error) {
+        console.error('❌ Actions execution failed:', error);
+        return res.status(500).json({
+          error: 'Actions execution failed',
+          message: error instanceof Error ? error.message : 'Unknown error'
+        });
+      }
+    }
+
     res.json({
       content: result.content,
       pageStatusCode: result.status,
       contentType: result.contentType,
-      ...(pageError && { pageError })
+      ...(pageError && { pageError }),
+      ...(actionResults && { actions: actionResults })
     });
 
   } catch (error) {
