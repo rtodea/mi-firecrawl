@@ -8,8 +8,8 @@ COPY . .
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/tmp/.cache
 
-# Install Playwright dependencies
-RUN npx playwright install chromium --with-deps
+# Install Patchright dependencies
+RUN npx patchright install chromium --with-deps
 
 RUN npm run build
 
